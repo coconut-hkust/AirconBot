@@ -35,6 +35,8 @@ To keep it, choose Product › Archive, or copy the built app from Xcode's Produ
 
 Click **Sign In** and log in with your HKUST account in the window that opens. That window shows HKUST's real sign-in pages (the address is shown at the top). You type your password into HKUST's pages, and AirconBot never sees or stores it.
 
+Your privacy stays private. The sign-in window is a small browser built into AirconBot, using Apple's WebKit (the same engine as Safari). It does not open or read your own browser, so your browsing history, saved passwords and other logins are never touched. Its cookies stay on your Mac, inside AirconBot only. AirconBot talks only to HKUST's aircon website (w5.ab.ust.hk) and sends nothing to anyone else, including the developer.
+
 After you sign in, the aircon website gives a short login token. AirconBot saves only that token, in `~/AirconBot/token`, readable only by your account. The website's login runs out after about a day. When it does, AirconBot opens the website again in a hidden window and HKUST single sign on logs you back in by itself, using the cookies saved when you signed in. If HKUST ever asks you to sign in again (for example after a password change), AirconBot notifies you.
 
 **Sign Out** deletes the token and everything the app's web view saved.
