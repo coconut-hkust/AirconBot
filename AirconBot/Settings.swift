@@ -1,0 +1,131 @@
+import Foundation
+import SwiftUI
+
+/// What to do with the room lights while automation runs.
+enum LightsRule: String, CaseIterable, Identifiable {
+    case leave, keepOff, keepOn
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .leave: return "Leave As Is"
+        case .keepOff: return "Keep Off"
+        case .keepOn: return "Keep On"
+        }
+    }
+}
+
+/// The aircon mode automation keeps the unit in. It never turns it off.
+enum AirconTarget: Int, CaseIterable, Identifiable {
+    case cooling = 2
+    case fanOnly = 3
+    var id: Int { rawValue }
+    var label: String { self == .cooling ? "Cooling" : "Fan Only" }
+}
+
+/// Which panel opens from the menu bar icon.
+enum MenuBarStyle: String, CaseIterable, Identifiable {
+    case full, simple
+    var id: String { rawValue }
+    var label: String { self == .full ? "Full" : "Simple" }
+}
+
+/// All app settings, saved in UserDefaults so they survive restarts.
+@MainActor
+final class AppSettings: ObservableObject {
+    private let store = UserDefaults.standard
+
+    @Published var automationEnabled: Bool { didSet { store.set(automationEnabled, forKey: "automationEnabled") } }
+    /// Automation window, in minutes after midnight, Hong Kong time.
+    @Published var startMinutes: Int { didSet { store.set(startMinutes, forKey: "startMinutes") } }
+    @Published var endMinutes: Int { didSet { store.set(endMinutes, forKey: "endMinutes") } }
+    @Published var airconTarget: AirconTarget { didSet { store.set(airconTarget.rawValue, forKey: "airconTarget") } }
+
+    @Published var fanRuleEnabled: Bool { didSet { store.set(fanRuleEnabled, forKey: "fanRuleEnabled") } }
+    @Published var fanTarget: Int { didSet { store.set(fanTarget, forKey: "fanTarget") } }
+    @Published var fanStartMinutes: Int { didSet { store.set(fanStartMinutes, forKey: "fanStartMinutes") } }
+    @Published var fanEndMinutes: Int { didSet { store.set(fanEndMinutes, forKey: "fanEndMinutes") } }
+    /// When on, the fan rule uses the automation hours instead of its own.
+    @Published var fanSameAsAircon: Bool { didSet { store.set(fanSameAsAircon, forKey: "fanSameAsAircon") } }
+
+    /// The hours the fan rule actually uses.
+    var fanRuleStart: Int { fanSameAsAircon ? startMinutes : fanStartMinutes }
+    var fanRuleEnd: Int { fanSameAsAircon ? endMinutes : fanEndMinutes }
+
+    @Published var lightsRule: LightsRule { didSet { store.set(lightsRule.rawValue, forKey: "lightsRule") } }
+    /// How often automation checks the aircon, in minutes.
+    @Published var intervalMinutes: Int { didSet { store.set(intervalMinutes, forKey: "intervalMinutes") } }
+    @Published var notificationsEnabled: Bool { didSet { store.set(notificationsEnabled, forKey: "notificationsEnabled") } }
+    /// Deletes log lines older than `logKeepDays` days.
+    @Published var logAutoDeleteEnabled: Bool { didSet { store.set(logAutoDeleteEnabled, forKey: "logAutoDeleteEnabled") } }
+    @Published var logKeepDays: Int { didSet { store.set(logKeepDays, forKey: "logKeepDays") } }
+    @Published var menuBarStyle: MenuBarStyle { didSet { store.set(menuBarStyle.rawValue, forKey: "menuBarStyle") } }
+    /// Shows the small grey help texts under each section.
+    @Published var showDescriptions: Bool { didSet { store.set(showDescriptions, forKey: "showDescriptions") } }
+
+    init() {
+        let saved = UserDefaults.standard
+        func int(_ key: String, _ fallback: Int) -> Int {
+            (saved.object(forKey: key) as? NSNumber)?.intValue ?? fallback
+        }
+        func bool(_ key: String, _ fallback: Bool) -> Bool {
+            (saved.object(forKey: key) as? NSNumber)?.boolValue ?? fallback
+        }
+        automationEnabled = bool("automationEnabled", true)
+        startMinutes = int("startMinutes", 18 * 60)        // 6:00pm
+        endMinutes = int("endMinutes", 7 * 60)              // 7:00am
+        airconTarget = AirconTarget(rawValue: int("airconTarget", 2)) ?? .cooling
+        fanRuleEnabled = bool("fanRuleEnabled", true)
+        fanTarget = int("fanTarget", 3)
+        fanStartMinutes = int("fanStartMinutes", 18 * 60)  // 6:00pm
+        fanEndMinutes = int("fanEndMinutes", 3 * 60)        // 3:00am
+        fanSameAsAircon = bool("fanSameAsAircon", true)
+        lightsRule = LightsRule(rawValue: saved.string(forKey: "lightsRule") ?? "") ?? .leave
+        intervalMinutes = int("intervalMinutes", 5)
+        notificationsEnabled = bool("notificationsEnabled", true)
+        logAutoDeleteEnabled = bool("logAutoDeleteEnabled", true)
+        logKeepDays = int("logKeepDays", 7)
+        menuBarStyle = MenuBarStyle(rawValue: saved.string(forKey: "menuBarStyle") ?? "") ?? .full
+        showDescriptions = bool("showDescriptions", false)
+    }
+}
+
+/// Time helpers. Everything runs on Hong Kong time, where the aircon is.
+enum HKTime {
+    static let zone = TimeZone(identifier: "Asia/Hong_Kong")!
+
+    static var calendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = zone
+        return cal
+    }
+
+    static func minutes(from date: Date = Date()) -> Int {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    static func date(fromMinutes m: Int) -> Date {
+        calendar.startOfDay(for: Date()).addingTimeInterval(TimeInterval(m * 60))
+    }
+
+    /// True when `now` is inside the window. Windows may cross midnight.
+    static func inWindow(_ now: Int, start: Int, end: Int) -> Bool {
+        if start == end { return true }
+        if start < end { return now >= start && now < end }
+        return now >= start || now < end
+    }
+
+    static func clock(_ m: Int) -> String {
+        let h = m / 60, min = m % 60
+        let h12 = h % 12 == 0 ? 12 : h % 12
+        return String(format: "%d:%02d%@", h12, min, h < 12 ? "am" : "pm")
+    }
+
+    static func stamp(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f.string(from: date)
+    }
+}

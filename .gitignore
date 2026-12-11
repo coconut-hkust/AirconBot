@@ -1,0 +1,36 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager build files (Package.resolved stays tracked)
+.build/
+.swiftpm/
+
+# macOS
+.DS_Store
+
+# Never commit a login token or other secrets
+token
+.env
+.env.*
+*.p12
+*.pem
+*.cer
+*.mobileprovision
+*.provisionprofile
+
+# Runtime files the app writes to ~/AirconBot
+aircon.log
+status
+
+# Claude Code local settings
+.claude/settings.local.json
