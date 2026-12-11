@@ -41,7 +41,7 @@ After you sign in, the aircon website gives a short login token. AirconBot saves
 
 ## Notes
 
-- Your Mac must be awake and online for automation to run. A sleeping Mac can't check the aircon.
+- Your Mac must be awake and online for automation to run. A sleeping Mac can't check the aircon. To keep it awake, open Terminal and type `caffeinate -i`, then leave that window open (press Control-C to stop). You can also use a free app such as Vorssaint. Keep the lid open, because most Macs still sleep when the lid is closed.
 - If someone changes the aircon by hand during automation hours, AirconBot puts it back at its next check, following your rules. Pause automation if you want a manual change to stay.
 - The website only accepts all settings at once (mode, temperature, fan and lights). AirconBot always reads the current settings first and sends back anything it is not changing. If the website returns incomplete readings, AirconBot skips that check rather than guess.
 
