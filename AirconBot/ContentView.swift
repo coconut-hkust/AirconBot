@@ -106,8 +106,10 @@ struct NowSection: View {
             }
             LabeledContent("Status", value: engine.statusText)
             HStack {
-                Button("Check Now") { Task { await engine.checkNow() } }
+                // Only reads the aircon. It never changes anything.
+                Button("Check Now") { Task { await engine.readNow() } }
                     .disabled(engine.isBusy)
+                    .help("Reads the aircon now without changing anything")
                 if engine.isBusy { ProgressView().controlSize(.small) }
             }
         }
@@ -237,6 +239,12 @@ struct AutomationSection: View {
         Section {
             Toggle("Automation", isOn: $settings.automationEnabled)
 
+            LabeledContent("Timer") {
+                Button("Reset and Run Now") { Task { await engine.resetAndRunNow() } }
+                    .disabled(engine.isBusy)
+                    .help("Restarts the automation timer and runs a check now")
+            }
+
             DatePicker("Start", selection: time(\.startMinutes), displayedComponents: .hourAndMinute)
                 .environment(\.timeZone, HKTime.zone)
             DatePicker("End", selection: time(\.endMinutes), displayedComponents: .hourAndMinute)
@@ -362,10 +370,81 @@ struct MacSection: View {
             }
             .pickerStyle(.segmented)
             Toggle("Show Descriptions", isOn: $settings.showDescriptions)
+            SavedSettingsRow()
             Button("Show the AirconBot Folder") {
                 NSWorkspace.shared.open(TokenProvider.folder)
             }
             LabeledContent("Version", value: AppVersion.text)
+        }
+    }
+}
+
+/// Load and Save for the four saved sets of settings.
+struct SavedSettingsRow: View {
+    @EnvironmentObject var engine: AutomationEngine
+    @EnvironmentObject var settings: AppSettings
+    @State private var slot: SettingsSlot = .standard
+    @State private var confirmLoad = false
+    @State private var confirmSave = false
+
+    private static let dateFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = HKTime.zone
+        f.dateFormat = "d MMM yyyy, HH:mm"
+        return f
+    }()
+
+    private var slotState: String {
+        guard let s = settings.savedSlots[slot] else { return "\(slot.label) is empty" }
+        let when = "Saved \(Self.dateFormat.string(from: s.savedAt))"
+        return settings.matches(slot) ? "\(when), in use now" : when
+    }
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                Picker("Saved Settings", selection: $slot) {
+                    ForEach(SettingsSlot.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Button("Load") { confirmLoad = true }
+                    .disabled(settings.savedSlots[slot] == nil)
+                Button("Save") { confirmSave = true }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Saved Settings")
+                Text(slotState)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if settings.showDescriptions {
+                    Text("Keeps the automation, fan, lights, check, notification and log settings. The Automation switch and the Mac settings are not saved.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .confirmationDialog("Load \(slot.label)?", isPresented: $confirmLoad) {
+            Button("Load \(slot.label)") {
+                if settings.load(slot) {
+                    engine.log("SETTINGS loaded \(slot.label), \(engine.rulesSummary)")
+                }
+            }
+        } message: {
+            Text("Your current settings are replaced by \(slot.label). Save them first if you want to keep them.")
+        }
+        .confirmationDialog("Save to \(slot.label)?", isPresented: $confirmSave) {
+            Button("Save to \(slot.label)") {
+                settings.save(to: slot)
+                engine.log("SETTINGS saved to \(slot.label), \(engine.rulesSummary)")
+            }
+        } message: {
+            Text(settings.savedSlots[slot] == nil
+                 ? "Your current settings are saved as \(slot.label)."
+                 : "What is saved in \(slot.label) is replaced by your current settings.")
         }
     }
 }

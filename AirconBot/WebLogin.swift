@@ -72,14 +72,22 @@ final class SilentLogin {
     }
 
     private func waitForWorkingToken(in wv: WKWebView, seconds: Double) async -> String? {
-        var tried = Set<String>()
+        // Only a token the server says is invalid is skipped. A server hiccup
+        // (a 500 error or a broken reply) doesn't mean the token is bad.
+        var rejected = Set<String>()
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             if wv.isLoading { continue }
-            guard let t = await AirconSite.token(in: wv), !tried.contains(t) else { continue }
-            tried.insert(t)
-            if (try? await AirconAPI(token: t).read()) != nil { return t }
+            guard let t = await AirconSite.token(in: wv), !rejected.contains(t) else { continue }
+            do {
+                _ = try await AirconAPI(token: t).read()
+                return t
+            } catch APIError.invalidToken(_) {
+                rejected.insert(t)
+            } catch {
+                continue
+            }
         }
         return nil
     }

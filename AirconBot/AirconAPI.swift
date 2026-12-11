@@ -78,8 +78,26 @@ struct AirconAPI {
         return obj
     }
 
-    /// Reads the current settings.
-    func read() async throws -> FCUSettings {
+    /// Reads the current settings. The server sometimes answers with a 500
+    /// error or a broken reply for a few seconds, mostly just after a change,
+    /// so those and incomplete readings are tried again a few times before giving up.
+    func read(attempts: Int = 3) async throws -> FCUSettings {
+        var attempt = 1
+        while true {
+            do {
+                let s = try await readOnce()
+                if s.isComplete || attempt >= attempts { return s }
+            } catch APIError.invalidToken(let m) {
+                throw APIError.invalidToken(m)
+            } catch {
+                if attempt >= attempts { throw error }
+            }
+            attempt += 1
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    private func readOnce() async throws -> FCUSettings {
         let obj = try await send(request(method: "GET"))
         let f = ((obj["data"] as? [String: Any])?["fcu_settings"] as? [String: Any]) ?? [:]
         func int(_ k: String) -> Int? { (f[k] as? NSNumber)?.intValue }

@@ -57,8 +57,49 @@ final class AutomationEngine: ObservableObject {
         settings.$intervalMinutes
             .dropFirst()
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                Task { @MainActor in self?.reschedule() }
+            .debounce(for: .seconds(2), scheduler: RunLoop.main)
+            .sink { [weak self] minutes in
+                Task { @MainActor in
+                    self?.reschedule()
+                    self?.log("INTERVAL changed, now checking every \(minutes) min, timer restarted")
+                }
+            }
+            .store(in: &cancellables)
+
+        // Log changes to the automation hours once the picker settles.
+        settings.$startMinutes.combineLatest(settings.$endMinutes)
+            .dropFirst()
+            .debounce(for: .seconds(2), scheduler: RunLoop.main)
+            .sink { [weak self] start, end in
+                Task { @MainActor in
+                    self?.log("HOURS changed to \(HKTime.clock(start)) to \(HKTime.clock(end))")
+                    self?.watchWindow()
+                }
+            }
+            .store(in: &cancellables)
+
+        // When automation is switched on, the first check comes 30 seconds
+        // later instead of a whole interval later.
+        settings.$automationEnabled
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] on in
+                Task { @MainActor in
+                    guard let self else { return }
+                    // Reset and Run Now just switched it on and set its own timer.
+                    if let r = self.lastManualReset, Date().timeIntervalSince(r) < 2 { return }
+                    if on {
+                        self.reschedule(firstDelay: Self.startDelay)
+                        self.logNextResult = true
+                        let first = self.inAutomationWindow
+                            ? "first check at \(self.nextCheckClock)"
+                            : "outside the hours, waiting for \(HKTime.clock(self.settings.startMinutes))"
+                        self.log("AUTOMATION_ON switched on, \(self.rulesSummary), \(first)")
+                    } else {
+                        self.log("AUTOMATION_PAUSED switched off, no more automatic checks until it is switched on")
+                    }
+                }
             }
             .store(in: &cancellables)
 
@@ -73,14 +114,81 @@ final class AutomationEngine: ObservableObject {
             .store(in: &cancellables)
 
         reschedule()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        log("APP_STARTED version \(version), automation \(settings.automationEnabled ? "on, \(rulesSummary)" : "paused")")
+        if settings.automationEnabled && inAutomationWindow {
+            log("AUTOMATION_RUNNING inside the automation hours, checking now")
+        }
+        logNextResult = true
+        wasInWindow = inAutomationWindow
+        let watcher = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.watchWindow() }
+        }
+        watcher.tolerance = 5
+        RunLoop.main.add(watcher, forMode: .common)
+        windowTimer = watcher
         Task { await self.checkNow() }
     }
 
-    func reschedule() {
+    // MARK: Log details
+
+    private var windowTimer: Timer?
+    /// Whether it was inside the automation hours at the last look, to log
+    /// when the hours begin and end.
+    private var wasInWindow: Bool?
+    /// Log the result of the next check even when nothing needed changing,
+    /// so the log shows the first check after automation starts.
+    private var logNextResult = false
+
+    /// "hours 18:00 to 07:00, keep cooling, fan 3 from 18:00 to 07:00, lights leave as is, every 5 min"
+    var rulesSummary: String {
+        let fan = settings.fanRuleEnabled
+            ? "fan \(settings.fanTarget) from \(HKTime.clock(settings.fanRuleStart)) to \(HKTime.clock(settings.fanRuleEnd))"
+            : "fan rule off"
+        return "hours \(HKTime.clock(settings.startMinutes)) to \(HKTime.clock(settings.endMinutes)), "
+            + "keep \(settings.airconTarget.label.lowercased()), \(fan), "
+            + "lights \(settings.lightsRule.label.lowercased()), every \(settings.intervalMinutes) min"
+    }
+
+    /// The next timer check as HH:mm:ss, Hong Kong time.
+    var nextCheckClock: String {
+        nextCheck.map { Self.clockFormat.string(from: $0) } ?? "unknown"
+    }
+
+    /// Logs when the automation hours begin and end.
+    private func watchWindow() {
+        let inside = inAutomationWindow
+        defer { wasInWindow = inside }
+        guard let was = wasInWindow, was != inside else { return }
+        if inside {
+            if settings.automationEnabled {
+                logNextResult = true
+                log("HOURS_STARTED automation hours began at \(HKTime.clock(settings.startMinutes)), \(rulesSummary), next check at \(nextCheckClock)")
+            } else {
+                log("HOURS_STARTED automation hours began at \(HKTime.clock(settings.startMinutes)) but automation is paused")
+            }
+        } else {
+            let state = current.map { describe($0) } ?? "aircon state unknown"
+            log("HOURS_ENDED automation hours ended at \(HKTime.clock(settings.endMinutes)), aircon left as is (\(state)), next start at \(HKTime.clock(settings.startMinutes))")
+        }
+    }
+
+    /// How long after automation is switched on the first check runs.
+    static let startDelay: TimeInterval = 30
+    /// When Reset and Run Now was last used, so switching automation on
+    /// from there doesn't also queue the 30 second first check.
+    private var lastManualReset: Date?
+
+    /// Restarts the timer. The first check comes after `firstDelay` seconds,
+    /// or after one whole interval when it is nil; then every interval.
+    func reschedule(firstDelay: TimeInterval? = nil) {
         timer?.invalidate()
         let seconds = TimeInterval(max(1, settings.intervalMinutes) * 60)
-        let t = Timer(timeInterval: seconds, repeats: true) { [weak self] timer in
-            let next = timer.fireDate
+        let t = Timer(fire: Date().addingTimeInterval(firstDelay ?? seconds),
+                      interval: seconds, repeats: true) { [weak self] _ in
+            // Inside this callback the timer still reports the time it just
+            // fired at, so work out the next check from the interval.
+            let next = Date().addingTimeInterval(seconds)
             Task { @MainActor in
                 self?.nextCheck = next
                 await self?.tick()
@@ -125,7 +233,31 @@ final class AutomationEngine: ObservableObject {
         await runAutomation()
     }
 
-    /// The "Check Now" button. Runs automation if it should be acting now,
+    /// Reset and Run Now: switches automation on if it is paused, restarts
+    /// the timer from now and runs a check straight away.
+    func resetAndRunNow() async {
+        lastManualReset = Date()
+        if !settings.automationEnabled { settings.automationEnabled = true }
+        reschedule()
+        logNextResult = true
+        log("AUTOMATION_RESET by hand, timer restarted, checking now, then every \(settings.intervalMinutes) min (next at \(nextCheckClock))")
+        if !inAutomationWindow {
+            log("AUTOMATION_RESET outside the automation hours, only reading the aircon until \(HKTime.clock(settings.startMinutes))")
+        }
+        await checkNow()
+    }
+
+    /// The "Check Now" button. Only reads the aircon and shows what it is
+    /// doing. It never changes anything, even during the automation hours.
+    func readNow() async {
+        await refresh()
+        if let s = current, lastCheck.map({ Date().timeIntervalSince($0) < 5 }) == true {
+            log("CHECKED by hand, nothing changed, \(describe(s))")
+        }
+    }
+
+    /// Used when AirconBot starts, after Reset and Run Now, after signing in
+    /// and after Fix Problems. Runs automation if it should be acting now,
     /// otherwise just reads the aircon.
     func checkNow() async {
         if settings.automationEnabled && inAutomationWindow {
@@ -188,15 +320,36 @@ final class AutomationEngine: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
+        tokenState = "Refreshing, this can take up to a minute…"
+        log("LOGIN_REFRESH started by hand")
         if let fresh = await SilentLogin.shared.refresh() {
             TokenProvider.save(fresh)
             lastSilentFailure = nil
             needsSignIn = false
             tokenState = "Signed in"
             log("TOKEN_RENEWED by hand")
+        } else if let saved = TokenProvider.savedToken(), await savedTokenWorks(saved) {
+            // No new login, but the one AirconBot has still works.
+            needsSignIn = false
+            tokenState = "Signed in"
+            log("LOGIN_REFRESH could not get a new login, the current one still works")
         } else {
             needsSignIn = true
             tokenState = "Could not sign in by itself. Click Sign In."
+            log("LOGIN_REFRESH failed, sign in needed")
+        }
+    }
+
+    /// True unless the server says the token is invalid. A server hiccup
+    /// counts as working, since it says nothing about the login.
+    private func savedTokenWorks(_ token: String) async -> Bool {
+        do {
+            _ = try await AirconAPI(token: token).read()
+            return true
+        } catch APIError.invalidToken(_) {
+            return false
+        } catch {
+            return true
         }
     }
 
@@ -271,6 +424,10 @@ final class AutomationEngine: ObservableObject {
             }
 
             if mode == wantMode && speed == wantFan && lights == wantLights {
+                if logNextResult {
+                    log("FIRST_CHECK OK nothing to change, \(describe(s))")
+                    logNextResult = false
+                }
                 setStatus("OK \(describe(s))")
                 return
             }
@@ -278,6 +435,7 @@ final class AutomationEngine: ObservableObject {
             try await AirconAPI(token: token).write(lights: wantLights, mode: wantMode,
                                                     setpoint: setpoint, fan: wantFan)
             let before = "\(s.modeName) fan \(speed) lights \(lights)"
+            logNextResult = false
             let result = await verify(token: token) {
                 $0.mode == wantMode && $0.speed == wantFan && $0.lighting == wantLights
             }
@@ -325,7 +483,7 @@ final class AutomationEngine: ObservableObject {
         var lastComplete: FCUSettings?
         for _ in 0..<40 {
             try? await Task.sleep(nanoseconds: 500_000_000)
-            if let s = try? await AirconAPI(token: token).read(), s.isComplete {
+            if let s = try? await AirconAPI(token: token).read(attempts: 1), s.isComplete {
                 current = s
                 lastComplete = s
                 if ok(s) { return .confirmed(s) }

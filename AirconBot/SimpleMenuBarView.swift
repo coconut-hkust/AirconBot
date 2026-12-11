@@ -24,6 +24,7 @@ struct SimpleMenuBarView: View {
                     .glassButton(prominent: true)
                     .frame(maxWidth: .infinity)
                 }
+                resetButton
                 statusCard
                 automationCard
                 footer
@@ -48,6 +49,18 @@ struct SimpleMenuBarView: View {
                 .labelsHidden()
                 .help(settings.automationEnabled ? "Automation is on" : "Automation is paused")
         }
+    }
+
+    private var resetButton: some View {
+        Button {
+            Task { await engine.resetAndRunNow() }
+        } label: {
+            Label("Reset and Run Now", systemImage: "arrow.clockwise")
+                .frame(maxWidth: .infinity)
+        }
+        .glassButton()
+        .disabled(engine.isBusy)
+        .help("Restarts the automation timer and runs a check now")
     }
 
     private var statusCard: some View {

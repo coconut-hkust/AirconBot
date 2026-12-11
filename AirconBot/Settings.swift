@@ -29,6 +29,40 @@ enum MenuBarStyle: String, CaseIterable, Identifiable {
     var label: String { self == .full ? "Full" : "Simple" }
 }
 
+/// One of the four places to keep a set of settings.
+enum SettingsSlot: String, CaseIterable, Identifiable {
+    case standard = "default", one = "1", two = "2", three = "3"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: return "Default"
+        case .one: return "Settings 1"
+        case .two: return "Settings 2"
+        case .three: return "Settings 3"
+        }
+    }
+    var storeKey: String { "savedSettings.\(rawValue)" }
+}
+
+/// A saved copy of the settings. It holds everything except the Automation
+/// switch and the Mac section (open at login, menu bar panel, descriptions).
+struct SavedSettings: Codable, Equatable {
+    var startMinutes: Int
+    var endMinutes: Int
+    var airconTarget: Int
+    var fanRuleEnabled: Bool
+    var fanTarget: Int
+    var fanStartMinutes: Int
+    var fanEndMinutes: Int
+    var fanSameAsAircon: Bool
+    var lightsRule: String
+    var intervalMinutes: Int
+    var notificationsEnabled: Bool
+    var logAutoDeleteEnabled: Bool
+    var logKeepDays: Int
+    var savedAt: Date
+}
+
 /// All app settings, saved in UserDefaults so they survive restarts.
 @MainActor
 final class AppSettings: ObservableObject {
@@ -61,6 +95,8 @@ final class AppSettings: ObservableObject {
     @Published var menuBarStyle: MenuBarStyle { didSet { store.set(menuBarStyle.rawValue, forKey: "menuBarStyle") } }
     /// Shows the small grey help texts under each section.
     @Published var showDescriptions: Bool { didSet { store.set(showDescriptions, forKey: "showDescriptions") } }
+    /// The saved sets of settings. A slot is missing until something is saved to it.
+    @Published private(set) var savedSlots: [SettingsSlot: SavedSettings] = [:]
 
     init() {
         let saved = UserDefaults.standard
@@ -86,6 +122,62 @@ final class AppSettings: ObservableObject {
         logKeepDays = int("logKeepDays", 7)
         menuBarStyle = MenuBarStyle(rawValue: saved.string(forKey: "menuBarStyle") ?? "") ?? .full
         showDescriptions = bool("showDescriptions", false)
+
+        for slot in SettingsSlot.allCases {
+            if let data = saved.data(forKey: slot.storeKey),
+               let s = try? JSONDecoder().decode(SavedSettings.self, from: data) {
+                savedSlots[slot] = s
+            }
+        }
+        // The first time, keep the settings in use as the Default.
+        if savedSlots[.standard] == nil { save(to: .standard) }
+    }
+
+    /// The current settings, ready to save.
+    func snapshot() -> SavedSettings {
+        SavedSettings(startMinutes: startMinutes, endMinutes: endMinutes,
+                      airconTarget: airconTarget.rawValue,
+                      fanRuleEnabled: fanRuleEnabled, fanTarget: fanTarget,
+                      fanStartMinutes: fanStartMinutes, fanEndMinutes: fanEndMinutes,
+                      fanSameAsAircon: fanSameAsAircon, lightsRule: lightsRule.rawValue,
+                      intervalMinutes: intervalMinutes, notificationsEnabled: notificationsEnabled,
+                      logAutoDeleteEnabled: logAutoDeleteEnabled, logKeepDays: logKeepDays,
+                      savedAt: Date())
+    }
+
+    func save(to slot: SettingsSlot) {
+        let s = snapshot()
+        savedSlots[slot] = s
+        if let data = try? JSONEncoder().encode(s) { store.set(data, forKey: slot.storeKey) }
+    }
+
+    /// Puts a saved set of settings in place. Returns false if the slot is empty.
+    @discardableResult
+    func load(_ slot: SettingsSlot) -> Bool {
+        guard let s = savedSlots[slot] else { return false }
+        startMinutes = s.startMinutes
+        endMinutes = s.endMinutes
+        airconTarget = AirconTarget(rawValue: s.airconTarget) ?? .cooling
+        fanRuleEnabled = s.fanRuleEnabled
+        fanTarget = min(3, max(1, s.fanTarget))
+        fanStartMinutes = s.fanStartMinutes
+        fanEndMinutes = s.fanEndMinutes
+        fanSameAsAircon = s.fanSameAsAircon
+        lightsRule = LightsRule(rawValue: s.lightsRule) ?? .leave
+        intervalMinutes = min(60, max(1, s.intervalMinutes))
+        notificationsEnabled = s.notificationsEnabled
+        logAutoDeleteEnabled = s.logAutoDeleteEnabled
+        logKeepDays = min(365, max(1, s.logKeepDays))
+        return true
+    }
+
+    /// True when the settings in use match the saved slot.
+    func matches(_ slot: SettingsSlot) -> Bool {
+        guard var s = savedSlots[slot] else { return false }
+        var now = snapshot()
+        s.savedAt = .distantPast
+        now.savedAt = .distantPast
+        return s == now
     }
 }
 

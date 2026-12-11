@@ -71,6 +71,10 @@ struct MenuBarView: View {
 
             Toggle("Automation", isOn: $settings.automationEnabled)
 
+            Button("Reset and Run Now") { Task { await engine.resetAndRunNow() } }
+                .disabled(engine.isBusy)
+                .help("Restarts the automation timer and runs a check now")
+
             HStack {
                 Button("Cooling") { Task { await engine.manualSet(mode: 2) } }
                 Button("Fan Only") { Task { await engine.manualSet(mode: 3) } }

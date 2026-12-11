@@ -39,7 +39,7 @@ Runtime files live in `~/AirconBot` (status, aircon.log, token).
 - Build from the terminal with
   `xcodebuild -project AirconBot.xcodeproj -scheme AirconBot -configuration Debug build`
   or press Run in Xcode. Signing is ad hoc (`CODE_SIGN_IDENTITY "-"`), no sandbox, no hardened runtime.
-- Current version is 1.16 (build 17).
+- Current version is 1.21 (build 22).
 
 ## Writing style for the user
 

@@ -2,6 +2,40 @@
 
 Each release raises the Version and the Build number in Xcode (target AirconBot, General tab).
 
+## 1.21 (build 22)
+
+- Check Now only reads the aircon and shows what it is doing. It no longer changes anything, even during the automation hours. It writes CHECKED to the log. The automatic checks, Reset and Run Now and Fix Problems still follow the automation rules.
+
+## 1.20 (build 21)
+
+- New Saved Settings under Show Descriptions in the Mac section. There are four places to keep your settings, Default and Settings 1, 2 and 3. Pick one, then Load or Save. AirconBot asks before it replaces anything.
+- The first time you open this version, the settings you use now are saved as Default.
+- Saved settings keep the automation hours, Keep the Aircon On, the fan rule, the lights rule, Check Every, Notify Me About Problems and the log options. The Automation switch and the Mac settings are not saved, so loading never pauses or starts automation.
+- Loading or saving writes SETTINGS to the log with the rules that are now in use.
+
+## 1.19 (build 20)
+
+- Fixed "Next check in 0 seconds" staying on screen after the first timer check. The countdown now shows the real time to the next check.
+- Refresh Login Status now shows that it is working, which can take up to a minute, and writes LOGIN_REFRESH to the log when it starts and if it fails.
+- The aircon server sometimes answers with "500 Internal server error" or leaves readings out for a few seconds, mostly right after a change. AirconBot now tries the reading again up to 3 times, 2 seconds apart, before it reports ERROR or NO_DATA.
+- Fixed Refresh Login Status saying you had to sign in when the login still worked. A server hiccup during the refresh no longer counts as a bad login, and if no new login comes back but the current one still works, AirconBot keeps using it.
+
+## 1.18 (build 19)
+
+- The log now records more about the automation.
+  - APP_STARTED with the version and the automation rules when AirconBot opens.
+  - AUTOMATION_ON and AUTOMATION_PAUSED when you switch Automation on or off, with the rules and the time of the first check.
+  - HOURS_STARTED and HOURS_ENDED when the automation hours begin and end, with the aircon state at the end.
+  - FIRST_CHECK with the result of the first check after automation starts, even when nothing needed changing.
+  - AUTOMATION_RESET when you use Reset and Run Now.
+  - INTERVAL and HOURS when you change Check Every or the automation hours.
+- Updated the Xcode project to the settings Xcode 27 recommends. This turns on dead code stripping and the recommended compiler warnings.
+
+## 1.17 (build 18)
+
+- When you switch Automation on, the first check now runs 30 seconds later instead of after a whole Check Every interval. Checks then carry on at the usual interval.
+- New Reset and Run Now button under Automation in the app and in both menu bar panels. It restarts the automation timer, runs a check straight away, and switches Automation on if it was paused.
+
 ## 1.16 (build 17)
 
 - Removed the old script check and the Stop It button. The old 5-minute script is no longer used, so Check and Fix no longer looks for it.
