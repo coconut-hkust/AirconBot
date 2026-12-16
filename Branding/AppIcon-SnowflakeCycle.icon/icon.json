@@ -1,8 +1,8 @@
 {
   "fill": {
     "linear-gradient": [
-      "srgb:0.47451,0.67843,0.97647,1.00000",
-      "srgb:0.47451,0.67843,0.97647,1.00000"
+      "srgb:1.00000,1.00000,1.00000,1.00000",
+      "srgb:1.00000,1.00000,1.00000,1.00000"
     ]
   },
   "groups": [
@@ -18,7 +18,7 @@
         "opacity": 0.5
       },
       "translucency": {
-        "enabled": true,
+        "enabled": false,
         "value": 0.2
       }
     },
@@ -34,7 +34,7 @@
         "opacity": 0.4
       },
       "translucency": {
-        "enabled": true,
+        "enabled": false,
         "value": 0.4
       }
     },
@@ -43,7 +43,7 @@
         {
           "image-name": "dial.svg",
           "name": "dial",
-          "opacity": 0.5
+          "opacity": 0.7
         }
       ],
       "shadow": {
@@ -51,7 +51,7 @@
         "opacity": 0.3
       },
       "translucency": {
-        "enabled": true,
+        "enabled": false,
         "value": 0.5
       }
     }
