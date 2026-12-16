@@ -49,6 +49,8 @@ enum SettingsSlot: String, CaseIterable, Identifiable {
 struct SavedSettings: Codable, Equatable {
     var startMinutes: Int
     var endMinutes: Int
+    /// Missing in settings saved before version 1.22, which means off.
+    var allDay: Bool?
     var airconTarget: Int
     var fanRuleEnabled: Bool
     var fanTarget: Int
@@ -72,6 +74,8 @@ final class AppSettings: ObservableObject {
     /// Automation window, in minutes after midnight, Hong Kong time.
     @Published var startMinutes: Int { didSet { store.set(startMinutes, forKey: "startMinutes") } }
     @Published var endMinutes: Int { didSet { store.set(endMinutes, forKey: "endMinutes") } }
+    /// When on, automation runs all day and the start and end times are not used.
+    @Published var allDay: Bool { didSet { store.set(allDay, forKey: "allDay") } }
     @Published var airconTarget: AirconTarget { didSet { store.set(airconTarget.rawValue, forKey: "airconTarget") } }
 
     @Published var fanRuleEnabled: Bool { didSet { store.set(fanRuleEnabled, forKey: "fanRuleEnabled") } }
@@ -81,9 +85,19 @@ final class AppSettings: ObservableObject {
     /// When on, the fan rule uses the automation hours instead of its own.
     @Published var fanSameAsAircon: Bool { didSet { store.set(fanSameAsAircon, forKey: "fanSameAsAircon") } }
 
-    /// The hours the fan rule actually uses.
-    var fanRuleStart: Int { fanSameAsAircon ? startMinutes : fanStartMinutes }
-    var fanRuleEnd: Int { fanSameAsAircon ? endMinutes : fanEndMinutes }
+    /// The hours the fan rule actually uses. The same start and end means all day.
+    var fanRuleStart: Int { fanSameAsAircon ? (allDay ? 0 : startMinutes) : fanStartMinutes }
+    var fanRuleEnd: Int { fanSameAsAircon ? (allDay ? 0 : endMinutes) : fanEndMinutes }
+
+    /// "24 hours" or "6:00pm to 7:00am".
+    var hoursText: String {
+        allDay ? "24 hours" : "\(HKTime.clock(startMinutes)) to \(HKTime.clock(endMinutes))"
+    }
+
+    /// "24 hours" or "6:00pm to 3:00am", for the fan rule.
+    var fanHoursText: String {
+        fanRuleStart == fanRuleEnd ? "24 hours" : "\(HKTime.clock(fanRuleStart)) to \(HKTime.clock(fanRuleEnd))"
+    }
 
     @Published var lightsRule: LightsRule { didSet { store.set(lightsRule.rawValue, forKey: "lightsRule") } }
     /// How often automation checks the aircon, in minutes.
@@ -109,6 +123,7 @@ final class AppSettings: ObservableObject {
         automationEnabled = bool("automationEnabled", true)
         startMinutes = int("startMinutes", 18 * 60)        // 6:00pm
         endMinutes = int("endMinutes", 7 * 60)              // 7:00am
+        allDay = bool("allDay", false)
         airconTarget = AirconTarget(rawValue: int("airconTarget", 2)) ?? .cooling
         fanRuleEnabled = bool("fanRuleEnabled", true)
         fanTarget = int("fanTarget", 3)
@@ -135,7 +150,7 @@ final class AppSettings: ObservableObject {
 
     /// The current settings, ready to save.
     func snapshot() -> SavedSettings {
-        SavedSettings(startMinutes: startMinutes, endMinutes: endMinutes,
+        SavedSettings(startMinutes: startMinutes, endMinutes: endMinutes, allDay: allDay,
                       airconTarget: airconTarget.rawValue,
                       fanRuleEnabled: fanRuleEnabled, fanTarget: fanTarget,
                       fanStartMinutes: fanStartMinutes, fanEndMinutes: fanEndMinutes,
@@ -157,6 +172,7 @@ final class AppSettings: ObservableObject {
         guard let s = savedSlots[slot] else { return false }
         startMinutes = s.startMinutes
         endMinutes = s.endMinutes
+        allDay = s.allDay ?? false
         airconTarget = AirconTarget(rawValue: s.airconTarget) ?? .cooling
         fanRuleEnabled = s.fanRuleEnabled
         fanTarget = min(3, max(1, s.fanTarget))
@@ -176,6 +192,7 @@ final class AppSettings: ObservableObject {
         guard var s = savedSlots[slot] else { return false }
         var now = snapshot()
         s.savedAt = .distantPast
+        s.allDay = s.allDay ?? false
         now.savedAt = .distantPast
         return s == now
     }

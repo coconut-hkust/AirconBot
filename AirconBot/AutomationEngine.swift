@@ -67,16 +67,28 @@ final class AutomationEngine: ObservableObject {
             .store(in: &cancellables)
 
         // Log changes to the automation hours once the picker settles.
-        settings.$startMinutes.combineLatest(settings.$endMinutes)
+        settings.$startMinutes.combineLatest(settings.$endMinutes, settings.$allDay)
             .dropFirst()
             .debounce(for: .seconds(2), scheduler: RunLoop.main)
-            .sink { [weak self] start, end in
+            .sink { [weak self] _, _, _ in
                 Task { @MainActor in
-                    self?.log("HOURS changed to \(HKTime.clock(start)) to \(HKTime.clock(end))")
-                    self?.watchWindow()
+                    guard let self else { return }
+                    self.log("HOURS changed to \(self.settings.hoursText)")
+                    self.watchWindow()
                 }
             }
             .store(in: &cancellables)
+
+        // Notice when the Mac sleeps and wakes. While it sleeps AirconBot
+        // can't check the aircon, so it checks again as soon as it wakes.
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.macWillSleep() }
+        }
+        workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.macDidWake() }
+        }
+        loadSleepRecord()
 
         // When automation is switched on, the first check comes 30 seconds
         // later instead of a whole interval later.
@@ -92,6 +104,7 @@ final class AutomationEngine: ObservableObject {
                     if on {
                         self.reschedule(firstDelay: Self.startDelay)
                         self.logNextResult = true
+                        self.nextResultLabel = "FIRST_CHECK"
                         let first = self.inAutomationWindow
                             ? "first check at \(self.nextCheckClock)"
                             : "outside the hours, waiting for \(HKTime.clock(self.settings.startMinutes))"
@@ -121,6 +134,7 @@ final class AutomationEngine: ObservableObject {
         }
         logNextResult = true
         wasInWindow = inAutomationWindow
+        wasAllDay = settings.allDay
         let watcher = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.watchWindow() }
         }
@@ -136,16 +150,22 @@ final class AutomationEngine: ObservableObject {
     /// Whether it was inside the automation hours at the last look, to log
     /// when the hours begin and end.
     private var wasInWindow: Bool?
+    /// Whether 24 Hours was on at the last look, to tell switching it
+    /// off apart from the hours ending by themselves.
+    private var wasAllDay = false
     /// Log the result of the next check even when nothing needed changing,
     /// so the log shows the first check after automation starts.
     private var logNextResult = false
+    /// The log name for that result, FIRST_CHECK or WAKE_CHECK.
+    private var nextResultLabel = "FIRST_CHECK"
 
     /// "hours 18:00 to 07:00, keep cooling, fan 3 from 18:00 to 07:00, lights leave as is, every 5 min"
     var rulesSummary: String {
-        let fan = settings.fanRuleEnabled
-            ? "fan \(settings.fanTarget) from \(HKTime.clock(settings.fanRuleStart)) to \(HKTime.clock(settings.fanRuleEnd))"
-            : "fan rule off"
-        return "hours \(HKTime.clock(settings.startMinutes)) to \(HKTime.clock(settings.endMinutes)), "
+        let fanHours = settings.fanRuleStart == settings.fanRuleEnd
+            ? "all day"
+            : "from \(HKTime.clock(settings.fanRuleStart)) to \(HKTime.clock(settings.fanRuleEnd))"
+        let fan = settings.fanRuleEnabled ? "fan \(settings.fanTarget) \(fanHours)" : "fan rule off"
+        return (settings.allDay ? "24 hours, " : "hours \(settings.hoursText), ")
             + "keep \(settings.airconTarget.label.lowercased()), \(fan), "
             + "lights \(settings.lightsRule.label.lowercased()), every \(settings.intervalMinutes) min"
     }
@@ -158,19 +178,99 @@ final class AutomationEngine: ObservableObject {
     /// Logs when the automation hours begin and end.
     private func watchWindow() {
         let inside = inAutomationWindow
-        defer { wasInWindow = inside }
+        let allDayWasOn = wasAllDay
+        defer {
+            wasInWindow = inside
+            wasAllDay = settings.allDay
+        }
         guard let was = wasInWindow, was != inside else { return }
         if inside {
+            let began = settings.allDay
+                ? "24 hours switched on"
+                : "automation hours began at \(HKTime.clock(settings.startMinutes))"
             if settings.automationEnabled {
                 logNextResult = true
-                log("HOURS_STARTED automation hours began at \(HKTime.clock(settings.startMinutes)), \(rulesSummary), next check at \(nextCheckClock)")
+                nextResultLabel = "FIRST_CHECK"
+                log("HOURS_STARTED \(began), \(rulesSummary), next check at \(nextCheckClock)")
             } else {
-                log("HOURS_STARTED automation hours began at \(HKTime.clock(settings.startMinutes)) but automation is paused")
+                log("HOURS_STARTED \(began) but automation is paused")
             }
         } else {
             let state = current.map { describe($0) } ?? "aircon state unknown"
-            log("HOURS_ENDED automation hours ended at \(HKTime.clock(settings.endMinutes)), aircon left as is (\(state)), next start at \(HKTime.clock(settings.startMinutes))")
+            let ended = allDayWasOn && !settings.allDay
+                ? "24 hours switched off, now outside \(settings.hoursText)"
+                : "automation hours ended at \(HKTime.clock(settings.endMinutes))"
+            log("HOURS_ENDED \(ended), aircon left as is (\(state)), next start at \(HKTime.clock(settings.startMinutes))")
         }
+    }
+
+    // MARK: Sleep and wake
+
+    /// A time the Mac slept while automation should have been checking.
+    struct SleepRecord: Codable {
+        var start: Date
+        var end: Date
+    }
+
+    /// The last sleep during the automation hours, shown in Check and fix.
+    @Published var lastSleepInHours: SleepRecord?
+    private var sleptAt: Date?
+    private var sleptInHours = false
+    private static let sleepRecordKey = "lastSleepInHours"
+    /// How long after waking the check runs, so Wi-Fi can reconnect first.
+    static let wakeDelay: TimeInterval = 5
+
+    private func loadSleepRecord() {
+        if let data = UserDefaults.standard.data(forKey: Self.sleepRecordKey) {
+            lastSleepInHours = try? JSONDecoder().decode(SleepRecord.self, from: data)
+        }
+    }
+
+    private func macWillSleep() {
+        sleptAt = Date()
+        sleptInHours = settings.automationEnabled && inAutomationWindow
+        if sleptInHours {
+            log("MAC_ASLEEP during the automation hours, no checks until the Mac wakes")
+        } else {
+            log("MAC_ASLEEP")
+        }
+    }
+
+    private func macDidWake() {
+        let now = Date()
+        let asleep = sleptAt.map { " after \(Self.duration(now.timeIntervalSince($0))) asleep" } ?? ""
+        // Counts when the sleep started or ended inside the automation hours.
+        if let start = sleptAt, settings.automationEnabled, sleptInHours || inAutomationWindow {
+            let record = SleepRecord(start: start, end: now)
+            lastSleepInHours = record
+            if let data = try? JSONEncoder().encode(record) {
+                UserDefaults.standard.set(data, forKey: Self.sleepRecordKey)
+            }
+        }
+        sleptAt = nil
+        sleptInHours = false
+
+        if settings.automationEnabled && inAutomationWindow {
+            // Replaces the timer that ran out during sleep with a check a few
+            // seconds from now, then the usual interval.
+            reschedule(firstDelay: Self.wakeDelay)
+            logNextResult = true
+            nextResultLabel = "WAKE_CHECK"
+            log("MAC_AWAKE\(asleep), checking at \(nextCheckClock)")
+        } else {
+            log("MAC_AWAKE\(asleep)")
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(Self.wakeDelay * 1_000_000_000))
+                await self.refresh()
+            }
+        }
+    }
+
+    /// "53 min" or "2 h 5 min".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let m = max(0, Int(seconds / 60))
+        if m < 60 { return "\(m) min" }
+        return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min"
     }
 
     /// How long after automation is switched on the first check runs.
@@ -201,7 +301,7 @@ final class AutomationEngine: ObservableObject {
     }
 
     var inAutomationWindow: Bool {
-        HKTime.inWindow(HKTime.minutes(), start: settings.startMinutes, end: settings.endMinutes)
+        settings.allDay || HKTime.inWindow(HKTime.minutes(), start: settings.startMinutes, end: settings.endMinutes)
     }
 
     private static let clockFormat: DateFormatter = {
@@ -240,6 +340,7 @@ final class AutomationEngine: ObservableObject {
         if !settings.automationEnabled { settings.automationEnabled = true }
         reschedule()
         logNextResult = true
+        nextResultLabel = "FIRST_CHECK"
         log("AUTOMATION_RESET by hand, timer restarted, checking now, then every \(settings.intervalMinutes) min (next at \(nextCheckClock))")
         if !inAutomationWindow {
             log("AUTOMATION_RESET outside the automation hours, only reading the aircon until \(HKTime.clock(settings.startMinutes))")
@@ -425,7 +526,7 @@ final class AutomationEngine: ObservableObject {
 
             if mode == wantMode && speed == wantFan && lights == wantLights {
                 if logNextResult {
-                    log("FIRST_CHECK OK nothing to change, \(describe(s))")
+                    log("\(nextResultLabel) OK nothing to change, \(describe(s))")
                     logNextResult = false
                 }
                 setStatus("OK \(describe(s))")
@@ -709,6 +810,17 @@ final class AutomationEngine: ObservableObject {
             }
             if !inAutomationWindow { detail += ". Waiting for \(HKTime.clock(settings.startMinutes))" }
             items.append(CheckItem(name: "Automation", ok: autoOK, detail: detail))
+        }
+
+        // Mac sleep during the automation hours, in the last day
+        if let r = lastSleepInHours, Date().timeIntervalSince(r.end) < 24 * 3600 {
+            let from = HKTime.clock(HKTime.minutes(from: r.start))
+            let to = HKTime.clock(HKTime.minutes(from: r.end))
+            items.append(CheckItem(name: "Mac Awake", ok: false,
+                                   detail: "The Mac slept from \(from) to \(to) (\(Self.duration(r.end.timeIntervalSince(r.start)))) during the automation hours, so AirconBot could not check the aircon. Keep the lid open and the Mac on power during the automation hours. Apps that put the Mac to sleep, such as AlDente, can also stop the checks."))
+        } else {
+            items.append(CheckItem(name: "Mac Awake", ok: true,
+                                   detail: "Has not slept during the automation hours in the last day"))
         }
 
         // Open at login

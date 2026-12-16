@@ -245,10 +245,14 @@ struct AutomationSection: View {
                     .help("Restarts the automation timer and runs a check now")
             }
 
-            DatePicker("Start", selection: time(\.startMinutes), displayedComponents: .hourAndMinute)
-                .environment(\.timeZone, HKTime.zone)
-            DatePicker("End", selection: time(\.endMinutes), displayedComponents: .hourAndMinute)
-                .environment(\.timeZone, HKTime.zone)
+            Toggle("24 Hours", isOn: $settings.allDay)
+                .help("Runs the automation all day instead of between the start and end times")
+            if !settings.allDay {
+                DatePicker("Start", selection: time(\.startMinutes), displayedComponents: .hourAndMinute)
+                    .environment(\.timeZone, HKTime.zone)
+                DatePicker("End", selection: time(\.endMinutes), displayedComponents: .hourAndMinute)
+                    .environment(\.timeZone, HKTime.zone)
+            }
 
             Picker("Keep the Aircon On", selection: $settings.airconTarget) {
                 ForEach(AirconTarget.allCases) { Text($0.label).tag($0) }
@@ -265,16 +269,19 @@ struct AutomationSection: View {
                 .pickerStyle(.segmented)
                 Toggle("Same as Aircon", isOn: $settings.fanSameAsAircon)
                 // With Same as Aircon on, these show the automation hours and can't be changed.
-                DatePicker("Fan Rule From",
-                           selection: settings.fanSameAsAircon ? time(\.startMinutes) : time(\.fanStartMinutes),
-                           displayedComponents: .hourAndMinute)
-                    .environment(\.timeZone, HKTime.zone)
-                    .disabled(settings.fanSameAsAircon)
-                DatePicker("Fan Rule Until",
-                           selection: settings.fanSameAsAircon ? time(\.endMinutes) : time(\.fanEndMinutes),
-                           displayedComponents: .hourAndMinute)
-                    .environment(\.timeZone, HKTime.zone)
-                    .disabled(settings.fanSameAsAircon)
+                // With 24 Hours on as well, the fan rule runs all day and has no times to show.
+                if !(settings.fanSameAsAircon && settings.allDay) {
+                    DatePicker("Fan Rule From",
+                               selection: settings.fanSameAsAircon ? time(\.startMinutes) : time(\.fanStartMinutes),
+                               displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, HKTime.zone)
+                        .disabled(settings.fanSameAsAircon)
+                    DatePicker("Fan Rule Until",
+                               selection: settings.fanSameAsAircon ? time(\.endMinutes) : time(\.fanEndMinutes),
+                               displayedComponents: .hourAndMinute)
+                        .environment(\.timeZone, HKTime.zone)
+                        .disabled(settings.fanSameAsAircon)
+                }
             }
 
             Picker("Lights", selection: $settings.lightsRule) {
@@ -306,7 +313,7 @@ struct AutomationSection: View {
             Text("Automation (Hong Kong Time)")
         } footer: {
             if settings.showDescriptions {
-                Text("From \(HKTime.clock(settings.startMinutes)) to \(HKTime.clock(settings.endMinutes)), AirconBot checks every \(settings.intervalMinutes) min and keeps the aircon on \(settings.airconTarget.label.lowercased()). It can turn the aircon on but never turns it off. Your Mac has to stay awake and online.")
+                Text("\(settings.allDay ? "All day" : "From \(settings.hoursText)"), AirconBot checks every \(settings.intervalMinutes) min and keeps the aircon on \(settings.airconTarget.label.lowercased()). It can turn the aircon on but never turns it off. Your Mac has to stay awake and online.")
             }
         }
     }

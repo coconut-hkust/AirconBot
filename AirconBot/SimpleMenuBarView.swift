@@ -101,10 +101,10 @@ struct SimpleMenuBarView: View {
                         .foregroundStyle(settings.automationEnabled ? Color.green : Color.orange)
                 }
                 Divider().opacity(0.4)
-                row("Hours", "\(HKTime.clock(settings.startMinutes)) to \(HKTime.clock(settings.endMinutes))")
+                row("Hours", settings.hoursText)
                 row("Keep the Aircon On", settings.airconTarget.label)
                 row("Fan Rule", settings.fanRuleEnabled
-                    ? "Speed \(settings.fanTarget), \(HKTime.clock(settings.fanRuleStart)) to \(HKTime.clock(settings.fanRuleEnd))"
+                    ? "Speed \(settings.fanTarget), \(settings.fanHoursText)"
                     : "Off")
                 row("Lights", settings.lightsRule.label)
                 row("Check Every", "\(settings.intervalMinutes) min")

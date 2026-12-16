@@ -2,6 +2,13 @@
 
 Each release raises the Version and the Build number in Xcode (target AirconBot, General tab).
 
+## 1.22 (build 23)
+
+- New 24 Hours switch in the Automation section, above Start and End. When it is on, automation runs all day and the start and end times are hidden. With Same as Aircon on, the fan rule also runs all day. Saved Settings keep this switch too.
+- AirconBot now notices when the Mac sleeps and wakes. It writes MAC_ASLEEP and MAC_AWAKE to the log, with how long the Mac was asleep, so a gap in the log is easy to explain.
+- After the Mac wakes during the automation hours, AirconBot checks the aircon 5 seconds later instead of waiting for the next timer check. It writes WAKE_CHECK to the log when nothing needed changing.
+- Check and fix has a new Mac Awake row. It shows a warning when the Mac slept during the automation hours in the last day, with the times, because AirconBot cannot check the aircon while the Mac sleeps.
+
 ## 1.21 (build 22)
 
 - Check Now only reads the aircon and shows what it is doing. It no longer changes anything, even during the automation hours. It writes CHECKED to the log. The automatic checks, Reset and Run Now and Fix Problems still follow the automation rules.
