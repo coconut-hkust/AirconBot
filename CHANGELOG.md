@@ -2,6 +2,10 @@
 
 Each release raises the Version and the Build number in Xcode (target AirconBot, General tab).
 
+## 1.23 (build 24)
+
+- New app icon with a white background. The 24h, the snowflake and the dial are now blue.
+
 ## 1.22 (build 23)
 
 - New 24 Hours switch in the Automation section, above Start and End. When it is on, automation runs all day and the start and end times are hidden. With Same as Aircon on, the fan rule also runs all day. Saved Settings keep this switch too.
